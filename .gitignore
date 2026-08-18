@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.env
+Caddyfile
+
+# Dados baixados e gerados em runtime — mantemos a pasta versionada via .gitkeep
+downloads/*
+!downloads/.gitkeep
+
+tables/*
+!tables/.gitkeep
+
+logs/*
+!logs/.gitkeep
+
+*.log
+coverage/
+.DS_Store
+Thumbs.db

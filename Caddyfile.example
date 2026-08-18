@@ -1,0 +1,8 @@
+# Copie para "Caddyfile" e troque o domínio pelo seu. O certificado TLS é
+# obtido e renovado automaticamente via Let's Encrypt.
+
+seu-dominio.com {
+	# CSV comprime ~89% com gzip — reduz muito o egress dos endpoints de tabela.
+	encode gzip zstd
+	reverse_proxy ibpt-downloader:3000
+}

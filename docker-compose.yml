@@ -1,0 +1,21 @@
+services:
+  ibpt-downloader:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      # Publicado só em loopback — atrás de proxy reverso (Caddy), troque
+      # por expose: ["3000"].
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    volumes:
+      # Sem estes volumes, downloads/tables/logs são perdidos a cada redeploy.
+      - ./downloads:/app/downloads
+      - ./tables:/app/tables
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:' + (process.env.API_PORT || 3000) + '/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
