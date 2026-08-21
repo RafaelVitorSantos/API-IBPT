@@ -39,11 +39,18 @@ async function bootstrap(): Promise<void> {
     historyService,
     downloadService,
     usageTracker,
+    alertService,
     config,
     logger,
   );
   const retentionService = new RetentionService(config, logger);
-  const scheduler = new SchedulerService(ibptService, retentionService, config.schedulerCron, logger);
+  const scheduler = new SchedulerService(
+    ibptService,
+    retentionService,
+    config.schedulerCron,
+    config.schedulerTimezone,
+    logger,
+  );
   const tableDownloadTracker = new TableDownloadTracker(
     path.join(config.logsPath, 'downloads-tabelas-mensal.json'),
     config.monthlyTableDownloadLimit,

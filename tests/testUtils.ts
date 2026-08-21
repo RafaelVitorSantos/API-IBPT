@@ -23,6 +23,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     apiPort: 3000,
     baseUrl: 'https://portal.teste.com',
     schedulerCron: '0 6 * * *',
+    schedulerTimezone: 'America/Sao_Paulo',
     logLevel: 'error',
     apiKeys: [],
     monthlyExecutionLimit: 5,
@@ -32,7 +33,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     downloadRateLimitWindowMinutes: 60,
     readRateLimitMax: 50,
     readRateLimitWindowMinutes: 60,
-    monthlyTableDownloadLimit: 3000,
+    monthlyTableDownloadLimit: 10000,
     retentionMonths: 12,
     ...overrides,
   };
@@ -52,6 +53,11 @@ export function makeUsageTracker(config: AppConfig, logger: Logger = makeSilentL
   const alertService = new AlertService(config, logger);
   const statePath = path.join(makeTempDir('ibpt-uso-mensal-'), 'uso-mensal.json');
   return new UsageTracker(statePath, config.monthlyExecutionLimit, alertService, logger);
+}
+
+/** AlertService de teste — sem SMTP configurado, então nunca envia de verdade. */
+export function makeAlertService(config: AppConfig, logger: Logger = makeSilentLogger()): AlertService {
+  return new AlertService(config, logger);
 }
 
 /** TableDownloadTracker de teste, com estado em um diretório temporário isolado. */

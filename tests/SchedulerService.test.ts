@@ -6,7 +6,7 @@ import { IBPTService } from '../src/services/IBPTService';
 import { RetentionService } from '../src/services/RetentionService';
 import { SchedulerService } from '../src/services/SchedulerService';
 import { VersionAlreadyExistsError, type HttpSession } from '../src/types';
-import { makeSilentLogger, makeTestConfig, makeUsageTracker } from './testUtils';
+import { makeAlertService, makeSilentLogger, makeTestConfig, makeUsageTracker } from './testUtils';
 
 function makeSession(): HttpSession {
   return { get: jest.fn(), post: jest.fn() } as unknown as HttpSession;
@@ -20,7 +20,8 @@ function makeIbptService(): IBPTService {
   const historyService = new HistoryService(session, config, logger);
   const downloadService = new DownloadService(session, config, logger);
   const usageTracker = makeUsageTracker(config, logger);
-  return new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+  const alertService = makeAlertService(config, logger);
+  return new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
 }
 
 function makeRetentionService(): RetentionService {
@@ -33,6 +34,7 @@ describe('SchedulerService', () => {
       makeIbptService(),
       makeRetentionService(),
       'isto não é um cron válido',
+      'America/Sao_Paulo',
       makeSilentLogger(),
     );
     expect(() => scheduler.start()).toThrow(/inválida/i);
@@ -44,7 +46,7 @@ describe('SchedulerService', () => {
       .spyOn(ibptService, 'executarFluxoCompleto')
       .mockResolvedValue({ version: '26.1.L', baixado: false });
     const logger = makeSilentLogger();
-    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', logger);
+    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', 'America/Sao_Paulo', logger);
     const scheduleSpy = jest.spyOn(cron, 'schedule');
 
     scheduler.start();
@@ -63,8 +65,29 @@ describe('SchedulerService', () => {
     scheduler.stop();
   });
 
+  it('repassa o fuso configurado ao node-cron, em vez de deixar cair no fuso do sistema', () => {
+    const scheduler = new SchedulerService(
+      makeIbptService(),
+      makeRetentionService(),
+      '0 6 1-10 * *',
+      'America/Sao_Paulo',
+      makeSilentLogger(),
+    );
+    const scheduleSpy = jest.spyOn(cron, 'schedule');
+
+    scheduler.start();
+
+    // sem o 3º argumento o node-cron compara com o relógio do sistema (UTC
+    // no container), e o horário configurado dispararia 3h mais cedo
+    expect(scheduleSpy.mock.calls[0][2]).toEqual(
+      expect.objectContaining({ timezone: 'America/Sao_Paulo' }),
+    );
+
+    scheduler.stop();
+  });
+
   it('stop() encerra a tarefa agendada sem lançar erro', () => {
-    const scheduler = new SchedulerService(makeIbptService(), makeRetentionService(), '0 6 1-10 * *', makeSilentLogger());
+    const scheduler = new SchedulerService(makeIbptService(), makeRetentionService(), '0 6 1-10 * *', 'America/Sao_Paulo', makeSilentLogger());
     scheduler.start();
     expect(() => scheduler.stop()).not.toThrow();
   });
@@ -75,7 +98,7 @@ describe('SchedulerService', () => {
       .spyOn(ibptService, 'executarFluxoCompleto')
       .mockResolvedValue({ version: '26.1.L', baixado: true, caminho: '/tables/26.1.L' });
 
-    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', makeSilentLogger());
+    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', 'America/Sao_Paulo', makeSilentLogger());
     await scheduler.executarVerificacao();
 
     expect(executarSpy).toHaveBeenCalledTimes(1);
@@ -86,7 +109,7 @@ describe('SchedulerService', () => {
     jest.spyOn(ibptService, 'executarFluxoCompleto').mockResolvedValue({ version: '26.1.L', baixado: false });
 
     const logger = makeSilentLogger();
-    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', logger);
+    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', 'America/Sao_Paulo', logger);
     await scheduler.executarVerificacao();
 
     expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Nenhuma nova versão'));
@@ -96,7 +119,7 @@ describe('SchedulerService', () => {
     const ibptService = makeIbptService();
     jest.spyOn(ibptService, 'executarFluxoCompleto').mockRejectedValue(new VersionAlreadyExistsError('já existe'));
 
-    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', makeSilentLogger());
+    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', 'America/Sao_Paulo', makeSilentLogger());
 
     await expect(scheduler.executarVerificacao()).resolves.toBeUndefined();
   });
@@ -106,7 +129,7 @@ describe('SchedulerService', () => {
     jest.spyOn(ibptService, 'executarFluxoCompleto').mockRejectedValue(new Error('falha inesperada'));
 
     const logger = makeSilentLogger();
-    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', logger);
+    const scheduler = new SchedulerService(ibptService, makeRetentionService(), '0 6 1-10 * *', 'America/Sao_Paulo', logger);
 
     await expect(scheduler.executarVerificacao()).resolves.toBeUndefined();
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('falha inesperada'));
@@ -119,7 +142,7 @@ describe('SchedulerService', () => {
     const retentionService = makeRetentionService();
     const retentionSpy = jest.spyOn(retentionService, 'limparVersoesAntigas').mockImplementation(() => {});
 
-    const scheduler = new SchedulerService(ibptService, retentionService, '0 6 1-10 * *', makeSilentLogger());
+    const scheduler = new SchedulerService(ibptService, retentionService, '0 6 1-10 * *', 'America/Sao_Paulo', makeSilentLogger());
     await scheduler.executarVerificacao();
 
     expect(retentionSpy).toHaveBeenCalledTimes(1);
@@ -137,7 +160,7 @@ describe('SchedulerService', () => {
     });
 
     const logger = makeSilentLogger();
-    const scheduler = new SchedulerService(ibptService, retentionService, '0 6 1-10 * *', logger);
+    const scheduler = new SchedulerService(ibptService, retentionService, '0 6 1-10 * *', 'America/Sao_Paulo', logger);
 
     await expect(scheduler.executarVerificacao()).resolves.toBeUndefined();
     expect(executarSpy).toHaveBeenCalledTimes(1);

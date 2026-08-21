@@ -6,8 +6,12 @@ services:
       - .env
     ports:
       # Publicado só em loopback — atrás de proxy reverso (Caddy), troque
-      # por expose: ["3000"].
-      - "127.0.0.1:${API_PORT:-3000}:3000"
+      # por expose: ["${API_PORT:-3000}"].
+      # Os dois lados usam API_PORT: a aplicação escuta nessa porta dentro do
+      # container, então fixar o lado de dentro em 3000 deixaria o serviço
+      # inacessível ao trocar API_PORT — e o healthcheck, que lê API_PORT,
+      # ainda reportaria "healthy".
+      - "127.0.0.1:${API_PORT:-3000}:${API_PORT:-3000}"
     volumes:
       # Sem estes volumes, downloads/tables/logs são perdidos a cada redeploy.
       - ./downloads:/app/downloads

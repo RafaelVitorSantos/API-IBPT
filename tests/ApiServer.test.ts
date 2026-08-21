@@ -16,7 +16,7 @@ import {
   VersionAlreadyExistsError,
   type HttpSession,
 } from '../src/types';
-import { makeSilentLogger, makeTableDownloadTracker, makeTestConfig, makeUsageTracker } from './testUtils';
+import { makeAlertService, makeSilentLogger, makeTableDownloadTracker, makeTestConfig, makeUsageTracker } from './testUtils';
 
 function makeSession(): HttpSession {
   return { get: jest.fn(), post: jest.fn() } as unknown as HttpSession;
@@ -29,7 +29,8 @@ function makeIbptService(config: AppConfig): IBPTService {
   const historyService = new HistoryService(session, config, logger);
   const downloadService = new DownloadService(session, config, logger);
   const usageTracker = makeUsageTracker(config, logger);
-  return new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+  const alertService = makeAlertService(config, logger);
+  return new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
 }
 
 describe('ApiServer', () => {
@@ -273,12 +274,12 @@ describe('ApiServer', () => {
       const config = makeTestConfig({ readRateLimitMax: 2, readRateLimitWindowMinutes: 60 });
       const app = createApiServer(makeIbptService(config), config, makeSilentLogger(), makeTableDownloadTracker(config));
 
-      const health = await request(app).get('/health');
       const versoes = await request(app).get('/versions');
+      const latest = await request(app).get('/latest');
       const tabelas = await request(app).get('/tables');
 
-      expect(health.status).toBe(200);
       expect(versoes.status).toBe(200);
+      expect(latest.status).toBe(404); // sem versões em disco, mas conta na cota mesmo assim
       expect(tabelas.status).toBe(429); // 3ª requisição de leitura, independente da rota
     });
 
@@ -363,6 +364,34 @@ describe('ApiServer', () => {
 
       expect(response.status).toBe(401);
       expect(executarSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /health é isento de login e de rate limit (healthcheck do container)', () => {
+    it('responde 200 sem x-api-key mesmo com API_KEYS e ADMIN_KEY configurados', async () => {
+      const config = makeTestConfig({
+        apiKeys: [{ login: 'joao', chave: 'chave-do-joao' }],
+        adminKey: 'chave-admin',
+      });
+      const app = createApiServer(makeIbptService(config), config, makeSilentLogger(), makeTableDownloadTracker(config));
+
+      const response = await request(app).get('/health');
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe('ok');
+    });
+
+    it('não consome a cota de leitura nem é bloqueado por ela', async () => {
+      const config = makeTestConfig({ readRateLimitMax: 1, readRateLimitWindowMinutes: 60 });
+      const app = createApiServer(makeIbptService(config), config, makeSilentLogger(), makeTableDownloadTracker(config));
+
+      // esgota a cota de leitura com um endpoint comum
+      await request(app).get('/versions');
+      expect((await request(app).get('/versions')).status).toBe(429);
+
+      // o healthcheck continua passando mesmo com a cota zerada
+      expect((await request(app).get('/health')).status).toBe(200);
+      expect((await request(app).get('/health')).status).toBe(200);
     });
   });
 

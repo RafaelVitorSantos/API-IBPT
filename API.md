@@ -125,7 +125,9 @@ curl http://localhost:3000/download
 > o código já suporta, sem nenhuma mudança adicional:
 >
 > - `API_KEYS` (formato `login:chave,login2:chave2`): passa a exigir o header
->   `x-api-key` com uma chave válida em **todas** as rotas.
+>   `x-api-key` com uma chave válida em todas as rotas, **exceto `GET /health`**,
+>   que fica público de propósito para o healthcheck do container funcionar
+>   (ver [GET /health](#get-health)).
 > - `ADMIN_KEY`: chave adicional exigida especificamente em `GET /download`
 >   (um login comum de `API_KEYS` não basta lá); também vale como login geral
 >   para o resto da API.
@@ -146,13 +148,15 @@ curl http://localhost:3000/download
 
 | Escopo                                | Aplica-se a                  | Padrão            | Variáveis de configuração |
 |---------------------------------------|------------------------------|-------------------|---------------------------|
-| Por IP                                | Todos os endpoints de leitura | 50 req / 60 min   | `READ_RATE_LIMIT_MAX`, `READ_RATE_LIMIT_WINDOW_MINUTES` |
+| Por IP                                | Todos os endpoints de leitura | 600 req / 60 min  | `READ_RATE_LIMIT_MAX`, `READ_RATE_LIMIT_WINDOW_MINUTES` |
 | Global (todas as origens somadas)     | `GET /download`              | 3 req / 60 min    | `DOWNLOAD_RATE_LIMIT_MAX`, `DOWNLOAD_RATE_LIMIT_WINDOW_MINUTES` |
-| Teto mensal global                    | `GET /tables/:version/:uf`   | 3000 downloads/mês | `MONTHLY_TABLE_DOWNLOAD_LIMIT` |
+| Teto mensal global                    | `GET /tables/:version/:uf`   | 10000 downloads/mês | `MONTHLY_TABLE_DOWNLOAD_LIMIT` |
 
 - O rate limit de leitura é **compartilhado entre todas as rotas de leitura**
-  para o mesmo IP: as chamadas a `/health`, `/versions`, `/latest` e
-  `/tables/...` somam na mesma cota.
+  para o mesmo IP: as chamadas a `/versions`, `/latest` e `/tables/...`
+  somam na mesma cota. **`/health` não entra nessa conta** — está registrado
+  antes do middleware de rate limit, senão o próprio healthcheck (120 req/h)
+  consumiria a cota sozinho.
 - O limite de `/download` é **global** (não por IP) de propósito: o endpoint
   só tem um consumidor legítimo, o administrador.
 - Ao exceder qualquer limite, a resposta é `429` com corpo
@@ -177,7 +181,11 @@ Healthcheck do serviço. Usado pelo `HEALTHCHECK` do Docker e por
 monitoramento externo (ex.: UptimeRobot) para saber se o processo está de
 pé e se a sessão com o portal do IBPT está ativa.
 
-**Autenticação:** nenhuma por padrão (login comum, se `API_KEYS` estiver configurado).
+**Autenticação:** nenhuma, **nunca** — mesmo com `API_KEYS`/`ADMIN_KEY`
+configurados. Também não consome cota de rate limit. Isso é intencional: o
+`HEALTHCHECK` do Docker e as probes de K8s/ECS não enviam o header
+`x-api-key`, então um `/health` protegido responderia `401` e deixaria o
+container permanentemente `unhealthy`. A resposta não expõe nada sensível.
 
 **Requisição:**
 
@@ -413,7 +421,7 @@ atual.
 |:------:|-----------------------------------------------------|------------------------------------------------------------------------|
 | 400    | Versão ou UF fora do formato esperado              | `{ "error": "Parâmetros inválidos. Informe versão e UF (2 letras), ex.: /tables/26.1.L/SP." }` |
 | 404    | UF não existe na versão (ou versão não existe)     | `{ "error": "Tabela para UF XX não encontrada na versão 26.1.L." }`   |
-| 429    | Teto mensal global de downloads atingido           | `{ "error": "Limite mensal de downloads de tabelas atingido (máximo 3000/mês, todos os IPs somados). Tente novamente no próximo mês." }` |
+| 429    | Teto mensal global de downloads atingido           | `{ "error": "Limite mensal de downloads de tabelas atingido (máximo 10000/mês, todos os IPs somados). Tente novamente no próximo mês." }` |
 
 ```bash
 # UF com formato inválido (mais de 2 letras) -> 400
@@ -427,7 +435,7 @@ curl -i http://localhost:3000/tables/26.1.L/ZZ
 # { "error": "Tabela para UF ZZ não encontrada na versão 26.1.L." }
 ```
 
-> O teto mensal (`MONTHLY_TABLE_DOWNLOAD_LIMIT`, padrão 3000) soma **todos**
+> O teto mensal (`MONTHLY_TABLE_DOWNLOAD_LIMIT`, padrão 10000) soma **todos**
 > os IPs e logins; o contador reinicia no primeiro dia do mês seguinte. Os
 > parâmetros também passam por proteção contra *path traversal* — valores
 > como `../../.env` no lugar da UF nunca alcançam o sistema de arquivos,

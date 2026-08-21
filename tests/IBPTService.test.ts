@@ -4,8 +4,8 @@ import { AuthService } from '../src/services/AuthService';
 import { DownloadService } from '../src/services/DownloadService';
 import { HistoryService } from '../src/services/HistoryService';
 import { IBPTService } from '../src/services/IBPTService';
-import { AuthenticationError, VersionAlreadyExistsError, type HttpSession } from '../src/types';
-import { makeSilentLogger, makeTestConfig, makeUsageTracker } from './testUtils';
+import { AuthenticationError, NetworkError, VersionAlreadyExistsError, type HttpSession } from '../src/types';
+import { makeAlertService, makeSilentLogger, makeTestConfig, makeUsageTracker } from './testUtils';
 
 const SOLICITAR_PAGE_HTML = `
   <html><body>
@@ -36,6 +36,7 @@ describe('IBPTService', () => {
   const config = makeTestConfig();
   const logger = makeSilentLogger();
   const usageTracker = makeUsageTracker(config, logger);
+  const alertService = makeAlertService(config, logger);
 
   it('solicita a geração da tabela enviando o CNPJ na URL e os campos corretos do formulário real', async () => {
     const session = makeSession();
@@ -49,7 +50,7 @@ describe('IBPTService', () => {
       .mockResolvedValue({ version: '26.1.L', downloadUrl: 'https://s3.exemplo.com/26.1.L.zip' });
     jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.1.L');
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
     await service.executarFluxoCompleto();
 
     const urlEsperada = `${config.baseUrl}/TabelaAliquota/Solicitar?cnpj=${config.cnpj}`;
@@ -77,7 +78,7 @@ describe('IBPTService', () => {
       .mockResolvedValue({ version: '26.1.L', downloadUrl: 'https://s3.exemplo.com/26.1.L.zip' });
     const downloadSpy = jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.1.L');
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
     const resultado = await service.executarFluxoCompleto();
 
     expect(loginSpy).toHaveBeenCalledTimes(1);
@@ -98,7 +99,7 @@ describe('IBPTService', () => {
       .mockResolvedValue({ version: '26.1.L', downloadUrl: 'https://s3.exemplo.com/26.1.L.zip' });
     jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.1.L');
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
     await service.executarFluxoCompleto();
 
     expect(loginSpy).not.toHaveBeenCalled();
@@ -118,7 +119,7 @@ describe('IBPTService', () => {
       .spyOn(downloadService, 'downloadAndExtract')
       .mockRejectedValue(new VersionAlreadyExistsError('já existe'));
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
     const resultado = await service.executarFluxoCompleto();
 
     expect(resultado).toEqual({ version: '26.1.L', baixado: false });
@@ -140,7 +141,7 @@ describe('IBPTService', () => {
     const authService = new AuthService(session, config, logger);
     const historyService = new HistoryService(session, config, logger);
     const downloadService = new DownloadService(session, config, logger);
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
 
     await expect(service.executarFluxoCompleto()).rejects.toThrow(AuthenticationError);
   });
@@ -161,7 +162,7 @@ describe('IBPTService', () => {
 
     jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.1.L');
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
     const resultado = await service.executarFluxoCompleto();
 
     expect(loginSpy).toHaveBeenCalledTimes(1);
@@ -179,7 +180,7 @@ describe('IBPTService', () => {
     const loginSpy = jest.spyOn(authService, 'login').mockResolvedValue(undefined);
     jest.spyOn(historyService, 'waitForDownloadLink').mockRejectedValue(new AuthenticationError('sessão expirada'));
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
 
     await expect(service.executarFluxoCompleto()).rejects.toThrow(AuthenticationError);
     expect(loginSpy).toHaveBeenCalledTimes(1);
@@ -200,7 +201,7 @@ describe('IBPTService', () => {
     const waitSpy = jest.spyOn(historyService, 'waitForDownloadLink').mockReturnValue(waitPromise);
     const downloadSpy = jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.1.L');
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
 
     const primeira = service.executarFluxoCompleto();
     const segunda = service.executarFluxoCompleto();
@@ -226,7 +227,7 @@ describe('IBPTService', () => {
       .mockResolvedValue({ version: '26.1.L', downloadUrl: 'https://s3.exemplo.com/26.1.L.zip' });
     jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.1.L');
 
-    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, config, logger);
+    const service = new IBPTService(session, authService, historyService, downloadService, usageTracker, alertService, config, logger);
 
     await service.executarFluxoCompleto();
     await service.executarFluxoCompleto();
@@ -257,6 +258,7 @@ describe('IBPTService', () => {
         historyService,
         downloadService,
         localUsageTracker,
+        alertService,
         configLocal,
         logger,
       );
@@ -293,6 +295,7 @@ describe('IBPTService', () => {
         historyService,
         downloadService,
         localUsageTracker,
+        alertService,
         configLocal,
         logger,
       );
@@ -303,6 +306,89 @@ describe('IBPTService', () => {
       expect(registrarSpy).toHaveBeenCalledTimes(1);
       expect(downloadSpy).toHaveBeenCalledWith('https://s3.exemplo.com/26.2.A.zip', '26.2.A');
       expect(resultado).toEqual({ version: '26.2.A', baixado: true, caminho: '/tables/26.2.A' });
+    });
+  });
+  describe('notificação por e-mail do resultado da importação', () => {
+    // monta um cenário com versão nova disponível no portal e uma versão
+    // antiga já em disco, que é quando o fluxo de fato importa algo
+    function montarCenario(versaoNoPortal: string) {
+      const configLocal = makeTestConfig();
+      fs.mkdirSync(path.join(configLocal.tablesPath, '26.1.L'), { recursive: true });
+
+      const session = makeSession({
+        get: jest.fn().mockResolvedValue({ data: paginaComVersaoDisponivel(versaoNoPortal) }),
+      });
+      const authService = new AuthService(session, configLocal, logger);
+      const historyService = new HistoryService(session, configLocal, logger);
+      const downloadService = new DownloadService(session, configLocal, logger);
+      const localAlertService = makeAlertService(configLocal, logger);
+
+      jest.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
+
+      const service = new IBPTService(
+        session,
+        authService,
+        historyService,
+        downloadService,
+        makeUsageTracker(configLocal, logger),
+        localAlertService,
+        configLocal,
+        logger,
+      );
+
+      return {
+        service,
+        historyService,
+        downloadService,
+        sucessoSpy: jest.spyOn(localAlertService, 'enviarAvisoImportacaoConcluida').mockResolvedValue(),
+        falhaSpy: jest.spyOn(localAlertService, 'enviarAlertaFalhaNaImportacao').mockResolvedValue(),
+      };
+    }
+
+    it('avisa por e-mail quando uma versão nova é de fato baixada, com a versão e o caminho', async () => {
+      const { service, historyService, downloadService, sucessoSpy, falhaSpy } = montarCenario('26.2.A');
+      jest
+        .spyOn(historyService, 'waitForDownloadLink')
+        .mockResolvedValue({ version: '26.2.A', downloadUrl: 'https://s3.exemplo.com/26.2.A.zip' });
+      jest.spyOn(downloadService, 'downloadAndExtract').mockResolvedValue('/tables/26.2.A');
+
+      await service.executarFluxoCompleto();
+
+      expect(sucessoSpy).toHaveBeenCalledWith('26.2.A', '/tables/26.2.A');
+      expect(falhaSpy).not.toHaveBeenCalled();
+    });
+
+    it('não envia e-mail nenhum quando a versão do portal é igual à já baixada (operação normal)', async () => {
+      const { service, sucessoSpy, falhaSpy } = montarCenario('26.1.L');
+
+      const resultado = await service.executarFluxoCompleto();
+
+      expect(resultado).toEqual({ version: '26.1.L', baixado: false });
+      expect(sucessoSpy).not.toHaveBeenCalled();
+      expect(falhaSpy).not.toHaveBeenCalled();
+    });
+
+    it('avisa por e-mail quando a importação falha por erro real, e propaga o erro para quem chamou', async () => {
+      const { service, historyService, sucessoSpy, falhaSpy } = montarCenario('26.2.A');
+      const erro = new NetworkError('portal fora do ar');
+      jest.spyOn(historyService, 'waitForDownloadLink').mockRejectedValue(erro);
+
+      await expect(service.executarFluxoCompleto()).rejects.toThrow('portal fora do ar');
+
+      expect(falhaSpy).toHaveBeenCalledWith(erro);
+      expect(sucessoSpy).not.toHaveBeenCalled();
+    });
+
+    it('não trata VersionAlreadyExistsError como falha — nada de e-mail de erro por versão repetida', async () => {
+      const { service, historyService, sucessoSpy, falhaSpy } = montarCenario('26.2.A');
+      jest
+        .spyOn(historyService, 'waitForDownloadLink')
+        .mockRejectedValue(new VersionAlreadyExistsError('versão 26.2.A já existe'));
+
+      await expect(service.executarFluxoCompleto()).rejects.toThrow(VersionAlreadyExistsError);
+
+      expect(falhaSpy).not.toHaveBeenCalled();
+      expect(sucessoSpy).not.toHaveBeenCalled();
     });
   });
 });

@@ -15,6 +15,7 @@ export class SchedulerService {
     private readonly ibptService: IBPTService,
     private readonly retentionService: RetentionService,
     private readonly cronExpression: string,
+    private readonly cronTimezone: string,
     private readonly logger: Logger,
   ) {}
 
@@ -23,11 +24,20 @@ export class SchedulerService {
       throw new Error(`Expressão cron inválida para o agendador: "${this.cronExpression}".`);
     }
 
-    this.task = cron.schedule(this.cronExpression, () => {
-      void this.executarVerificacao();
-    });
+    // o timezone explícito é obrigatório aqui: sem ele o node-cron compara
+    // com o fuso do sistema (UTC no container), e o horário configurado
+    // dispararia 3h mais cedo no horário de Brasília
+    this.task = cron.schedule(
+      this.cronExpression,
+      () => {
+        void this.executarVerificacao();
+      },
+      { timezone: this.cronTimezone },
+    );
 
-    this.logger.info(`Agendador iniciado com a expressão cron "${this.cronExpression}".`);
+    this.logger.info(
+      `Agendador iniciado com a expressão cron "${this.cronExpression}" no fuso ${this.cronTimezone}.`,
+    );
   }
 
   stop(): void {

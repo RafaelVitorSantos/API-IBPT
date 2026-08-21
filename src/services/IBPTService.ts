@@ -9,6 +9,7 @@ import {
   type HttpSession,
 } from '../types';
 import { findLatestVersion, listTablesForVersion, listVersions, resolveTableFilePath } from '../utils/files';
+import { AlertService } from './AlertService';
 import { AuthService, extractVerificationToken, isRedirectedToLoginPage, resolveFinalUrl } from './AuthService';
 import { DownloadService } from './DownloadService';
 import { HistoryService } from './HistoryService';
@@ -31,6 +32,7 @@ export class IBPTService {
     private readonly historyService: HistoryService,
     private readonly downloadService: DownloadService,
     private readonly usageTracker: UsageTracker,
+    private readonly alertService: AlertService,
     private readonly config: AppConfig,
     private readonly logger: Logger,
   ) {}
@@ -43,9 +45,27 @@ export class IBPTService {
       return this.fluxoEmAndamento;
     }
 
-    this.fluxoEmAndamento = this.executarFluxoInterno().finally(() => {
-      this.fluxoEmAndamento = null;
-    });
+    // notifica na fronteira pública, não dentro de executarFluxoInterno: lá
+    // dentro uma AuthenticationError ainda pode virar retry bem-sucedido, e
+    // avisar de falha ali mandaria e-mail de um erro que se resolveu sozinho.
+    this.fluxoEmAndamento = this.executarFluxoInterno()
+      .then(async (resultado) => {
+        // "baixado: false" é o caso de versão igual — operação normal, sem e-mail
+        if (resultado.baixado && resultado.caminho) {
+          await this.alertService.enviarAvisoImportacaoConcluida(resultado.version, resultado.caminho);
+        }
+        return resultado;
+      })
+      .catch(async (error: unknown) => {
+        // idem: versão já existente localmente não é falha
+        if (!(error instanceof VersionAlreadyExistsError)) {
+          await this.alertService.enviarAlertaFalhaNaImportacao(error);
+        }
+        throw error;
+      })
+      .finally(() => {
+        this.fluxoEmAndamento = null;
+      });
 
     return this.fluxoEmAndamento;
   }

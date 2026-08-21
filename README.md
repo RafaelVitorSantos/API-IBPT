@@ -43,7 +43,7 @@ src/
     DownloadService.ts           Download do ZIP e extração dos CSVs
     SchedulerService.ts           Agendamento via node-cron (dias 1-10)
     UsageTracker.ts               Contador mensal de execuções reais + gatilho de alerta
-    AlertService.ts                Envio do e-mail de alerta (nodemailer)
+    AlertService.ts                Envio dos e-mails de notificação (nodemailer)
     RetentionService.ts             Limpeza de versões antigas (retenção rolante de 12 meses)
 
   parser/
@@ -164,22 +164,23 @@ cp .env.example .env
 | `API_PORT`       | sim         | Porta em que a API REST ficará disponível                                |
 | `IBPT_BASE_URL`  | não         | URL base do portal (padrão: `https://deolhonoimposto.ibpt.org.br`)        |
 | `SCHEDULER_CRON` | não         | Expressão cron do agendador (padrão: `0 6 1-10 * *`)                      |
+| `SCHEDULER_TIMEZONE` | não     | Fuso IANA em que o `SCHEDULER_CRON` é interpretado (padrão: `America/Sao_Paulo`). Sem ele o agendador cairia no fuso do container, que é UTC |
 | `LOG_LEVEL`      | não         | Nível de log do Winston (padrão: `info`)                                  |
 | `API_KEYS`       | não         | Logins autorizados a usar a API, formato `login:chave,login2:chave2`     |
 | `ADMIN_KEY`      | não         | Chave extra exigida só em `GET /download`, além de um login de `API_KEYS` |
 | `MONTHLY_EXECUTION_LIMIT` | não | Execuções reais/mês antes de alertar por e-mail (padrão: `5`)     |
-| `SMTP_HOST`      | não         | Servidor SMTP para o alerta por e-mail (sem isso, alerta fica desativado) |
+| `SMTP_HOST`      | não         | Servidor SMTP para os e-mails de notificação (sem isso, o envio fica desativado) |
 | `SMTP_PORT`      | não         | Porta SMTP (padrão: `587`)                                                |
 | `SMTP_SECURE`    | não         | `true` para conexão TLS direta (porta 465); padrão: `false`               |
 | `SMTP_USER`      | não         | Usuário de autenticação SMTP                                              |
 | `SMTP_PASSWORD`  | não         | Senha/token de autenticação SMTP                                          |
-| `ALERT_EMAIL_TO` | não         | E-mail que recebe o alerta de excesso de execuções mensais                |
+| `ALERT_EMAIL_TO` | não         | E-mail que recebe as notificações (importação concluída, falha na importação e excesso de execuções) |
 | `ALERT_EMAIL_FROM` | não       | Remetente do e-mail (padrão: o próprio `SMTP_USER`)                       |
 | `DOWNLOAD_RATE_LIMIT_MAX` | não | Chamadas a `/download` toleradas por janela, globalmente (padrão: `3`) |
 | `DOWNLOAD_RATE_LIMIT_WINDOW_MINUTES` | não | Duração da janela do rate limit de `/download`, em minutos (padrão: `60`) |
-| `READ_RATE_LIMIT_MAX` | não     | Chamadas aos endpoints de leitura toleradas por janela, por IP (padrão: `50`) |
+| `READ_RATE_LIMIT_MAX` | não     | Chamadas aos endpoints de leitura toleradas por janela, por IP (padrão: `600`) |
 | `READ_RATE_LIMIT_WINDOW_MINUTES` | não | Duração da janela do rate limit de leitura, em minutos (padrão: `60`) |
-| `MONTHLY_TABLE_DOWNLOAD_LIMIT` | não | Teto mensal global de downloads de `/tables/:version/:uf`, somando todos os IPs (padrão: `3000`) |
+| `MONTHLY_TABLE_DOWNLOAD_LIMIT` | não | Teto mensal global de downloads de `/tables/:version/:uf`, somando todos os IPs (padrão: `10000`) |
 | `RETENTION_MONTHS` | não       | Meses de histórico mantidos em `downloads/`/`tables/` (padrão: `12`)      |
 
 A validação das variáveis é feita com `zod` em `src/config.ts`; se algo
@@ -195,9 +196,11 @@ leitura sempre pública".
 
 - **`API_KEYS`** (formato `login:chave,login2:chave2`): cada pessoa
   autorizada ganha seu próprio par login+chave (gere cada chave com
-  `openssl rand -hex 16`). Exigido em **toda** a API — `/health`,
-  `/versions`, `/latest`, `/tables`, `/tables/:version`,
-  `/tables/:version/:uf` e `/download` — via header `x-api-key`. Se
+  `openssl rand -hex 16`). Exigido em toda a API — `/versions`, `/latest`,
+  `/tables`, `/tables/:version`, `/tables/:version/:uf` e `/download` — via
+  header `x-api-key`. **`/health` é a única exceção: fica público de
+  propósito**, porque o healthcheck do Docker/orquestrador não tem como
+  enviar a chave (ver [GET /health](API.md#get-health)). Se
   `API_KEYS` estiver vazio/ausente, a proteção fica **desativada**
   (conveniente para desenvolvimento local; qualquer um acessa sem chave).
   Para revogar o acesso de alguém, remova a entrada dela do `.env` e reinicie
@@ -226,7 +229,7 @@ está configurado com `trust proxy` apontando para exatamente um salto, para
 que o rate limit por IP (abaixo) veja o IP real do cliente em vez do IP
 interno do proxy.
 
-**Rate limit por IP nos endpoints de leitura** (padrão: 50 chamadas por
+**Rate limit por IP nos endpoints de leitura** (padrão: 600 chamadas por
 hora, configurável via `READ_RATE_LIMIT_MAX`/`READ_RATE_LIMIT_WINDOW_MINUTES`),
 compartilhado entre todas as rotas de leitura para o mesmo IP — existe para
 conter abuso/bots mesmo entre logins autenticados, não para limitar uso
@@ -238,14 +241,16 @@ endpoint que serve conteúdo pesado de arquivo (~2MB por CSV): um header
 `Cache-Control: public, max-age=2592000, immutable` (o conteúdo de uma
 versão+UF nunca muda depois de publicado, então pedidos repetidos do mesmo
 cliente nem chegam a bater no servidor de novo), e um **teto mensal global**
-(`MONTHLY_TABLE_DOWNLOAD_LIMIT`, padrão `3000`, somando todos os IPs/logins)
+(`MONTHLY_TABLE_DOWNLOAD_LIMIT`, padrão `10000`, somando todos os IPs/logins)
 que devolve `429` ao ser atingido, reiniciando no mês seguinte — o rate
 limit por IP contém rajadas de uma única origem, mas não o total acumulado
 se muitos logins distintos e legítimos gerarem tráfego somado; o teto
 mensal cobre esse cenário. Combinado com a compressão gzip/zstd do Caddy
 (veja "Deploy com Docker"), que reduz o tamanho real transmitido em ~89%,
-esse teto fica com boa folga dentro do 1GB gratuito de egress do Google
-Cloud Always Free.
+cada CSV sai com ~220KB — o teto de 10000 corresponde a ~2,2GB/mês de
+egress. Isso cabe folgado em VPS com egress incluso (Hetzner, DigitalOcean)
+e passa do 1GB gratuito do Google Cloud Always Free, onde o excedente
+custaria centavos. Se o seu ambiente cobra egress caro, baixe o teto.
 
 Além do login, `GET /download` tem um **rate limit próprio, global e
 propositalmente restritivo**: no máximo `DOWNLOAD_RATE_LIMIT_MAX` chamadas
@@ -311,6 +316,41 @@ algo novo), um e-mail de alerta é enviado via SMTP (uma única vez por mês,
 não fica repetindo a cada nova execução). Sem `SMTP_HOST`/`ALERT_EMAIL_TO`
 configurados, o alerta fica desativado e vira apenas um log de aviso — nunca
 derruba o processo principal por estar mal configurado ou indisponível.
+
+### Notificações por e-mail da importação
+
+Preenchendo `SMTP_HOST` e `ALERT_EMAIL_TO`, o resultado de cada importação
+chega por e-mail. São dois casos, e um silêncio proposital:
+
+- **Importação concluída** — disparada só quando uma versão nova é de fato
+  baixada e extraída. Traz a versão, o caminho em disco e a data/hora (no
+  fuso de `SCHEDULER_TIMEZONE`, não em UTC).
+- **Falha na importação** — disparada quando o fluxo falha de verdade. Além
+  do tipo e da mensagem do erro, traz uma **causa provável** traduzida do
+  tipo da exceção: credenciais recusadas, portal fora do ar, layout do site
+  alterado, timeout na geração, ou falha de download/disco. A ideia é não
+  precisar abrir o log só para saber o que aconteceu.
+- **Nada quando não há versão nova.** Esse é o caso normal na maioria dos
+  dias em que o agendador roda, e notificar sobre ele viraria ruído diário.
+  `VersionAlreadyExistsError` também é explicitamente excluída do e-mail de
+  falha, pelo mesmo motivo.
+
+A notificação acontece na fronteira pública do `IBPTService`
+(`executarFluxoCompleto`), e não dentro do fluxo interno: lá dentro uma
+`AuthenticationError` ainda pode virar um retry bem-sucedido, e avisar
+naquele ponto mandaria e-mail de um erro que se resolveu sozinho.
+
+Como o gancho está na entrada pública, ele cobre os três caminhos que
+disparam uma importação: a verificação no boot, o agendador e o `GET
+/download` manual. No funcionamento normal isso dá **um e-mail por dia** de
+falha enquanto o problema persistir — um por disparo do agendador. Um
+reinício do container ou uma chamada manual a `/download` no mesmo dia
+somam e-mails extras.
+
+O transporte SMTP usa timeouts explícitos de 10s (conexão, greeting e
+socket). Sem eles valeriam os padrões do `nodemailer` — 30s, 2min e 10min —
+e um SMTP inalcançável (porta 587 bloqueada pelo provedor é o caso comum)
+seguraria o fluxo de importação junto, já que o envio é aguardado.
 
 ### Retenção de dados (janela rolante de 12 meses)
 
@@ -512,8 +552,24 @@ dos limites gratuitos). É o substituto direto do passo 1 acima, sem custo:
 - [ ] `docker compose up -d --build` rodando com os três volumes
       (`downloads`, `tables`, `logs`) montados — sem isso, um redeploy
       apaga tudo.
+- [ ] **Uma instância só.** Todo o estado são arquivos em disco (tabelas,
+      contadores mensais); com réplicas você teria acervos e contadores
+      independentes, e o agendador dispararia uma vez por réplica. Sem
+      autoscaling.
+- [ ] **Plataforma que mantém o container de pé 24/7.** O agendador é
+      in-process (node-cron): qualquer plataforma que durma por inatividade
+      ou escale para zero (free tier do Render, dyno eco do Heroku, Cloud Run
+      com `min-instances=0`, serverless) faz o cron simplesmente nunca
+      disparar — e a API continua respondendo, então a falha é silenciosa.
+- [ ] `SMTP_HOST` e `ALERT_EMAIL_TO` preenchidos, para receber a confirmação
+      de cada importação e o aviso de falha. Sem isso o serviço funciona, mas
+      uma importação quebrada só aparece se alguém abrir o log. Confirme
+      também que o provedor não bloqueia a porta SMTP (587 é bloqueada por
+      padrão em vários).
 - [ ] Um teste manual de `GET /download` com o `ADMIN_KEY` real, contra o
       ambiente de produção, antes de confiar no agendador automático.
+- [ ] Conferir no log de inicialização a linha "Agendador iniciado ... no
+      fuso ...", para garantir que o horário é o que você espera.
 - [ ] (Opcional, recomendado) monitoramento externo simples do `/health`
       (ex.: [UptimeRobot](https://uptimerobot.com/), grátis) para saber se o
       serviço cair.
@@ -687,7 +743,9 @@ de apenas assumir que a biblioteca funciona.
   única vez ao ultrapassar o limite, reinício da contagem em mudança de mês,
   resiliência a falha de escrita em disco.
 - **`AlertService`**: desativado sem SMTP configurado, envio real via
-  `nodemailer` mockado, tratamento de falha de envio sem lançar erro.
+  `nodemailer` mockado, tratamento de falha de envio sem lançar erro,
+  conteúdo dos e-mails de importação concluída e de falha (incluindo a causa
+  provável por tipo de erro), e presença dos timeouts de SMTP.
 - **`gracefulShutdown`**: encerra o servidor e o agendador ao "receber" um
   sinal (simulado via mock de `process.on`), idempotência (sinal repetido não
   desliga duas vezes), timeout de segurança força a saída (via fake timers)

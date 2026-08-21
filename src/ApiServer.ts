@@ -133,9 +133,12 @@ export function createApiServer(
   // sempre o IP interno do proxy e o rate limit por IP viraria global
   app.set('trust proxy', 1);
   app.use(express.json());
-  app.use(createReadRateLimiter(config, logger));
-  app.use(requireAnyLogin(config, logger));
 
+  // /health fica ANTES do rate limit e da autenticação de propósito. O
+  // healthcheck do Docker/orquestrador não manda x-api-key e roda a cada 30s;
+  // atrás desses middlewares ele tomaria 401 (assim que API_KEYS for
+  // configurado) ou 429 (120 req/h contra o teto de leitura), e o container
+  // ficaria permanentemente unhealthy — em K8s/ECS/Swarm isso vira restart loop.
   app.get('/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
@@ -144,6 +147,9 @@ export function createApiServer(
       timestamp: new Date().toISOString(),
     });
   });
+
+  app.use(createReadRateLimiter(config, logger));
+  app.use(requireAnyLogin(config, logger));
 
   app.get('/versions', (_req: Request, res: Response) => {
     res.json({ versions: ibptService.listarVersoes() });

@@ -25,6 +25,19 @@ describe('loadConfig', () => {
     expect(config.smtpHost).toBeUndefined();
   });
 
+  it('usa America/Sao_Paulo como fuso padrão do agendador', () => {
+    expect(loadConfig(baseEnv()).schedulerTimezone).toBe('America/Sao_Paulo');
+  });
+
+  it('aceita um fuso IANA válido em SCHEDULER_TIMEZONE', () => {
+    const config = loadConfig(baseEnv({ SCHEDULER_TIMEZONE: 'America/Manaus' }));
+    expect(config.schedulerTimezone).toBe('America/Manaus');
+  });
+
+  it('rejeita um fuso inválido no carregamento, em vez de deixar estourar dentro do node-cron no boot', () => {
+    expect(() => loadConfig(baseEnv({ SCHEDULER_TIMEZONE: 'Marte/Olympus' }))).toThrow(/SCHEDULER_TIMEZONE/);
+  });
+
   it('não lança erro quando variáveis opcionais estão presentes, porém em branco (exatamente como no .env.example)', () => {
     // Regressão: copiar .env.example para .env e deixar os campos opcionais
     // em branco (SMTP_HOST=, API_KEYS=, etc.) quebrava loadConfig, porque
